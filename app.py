@@ -1,4 +1,5 @@
-"""A股底部蓄势筛选器 V2.1
+"""A股底部蓄势筛选器 V2.2
+实时行情：新浪财经；历史日K线：腾讯财经。
 仅用于量价研究与候选股初筛，不构成投资建议或主力资金识别结论。
 """
 
@@ -10,9 +11,9 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="A股底部蓄势筛选器 V2.1", page_icon="📈", layout="wide")
+st.set_page_config(page_title="A股底部蓄势筛选器 V2.2", page_icon="📈", layout="wide")
 
-st.title("📈 A股底部蓄势筛选器 · V2.1")
+st.title("📈 A股底部蓄势筛选器 · V2.2")
 st.caption("沪深A股｜底部区间、均线收敛、量能变化与趋势过滤｜适合1—3个月研究周期")
 st.warning("本工具只根据公开行情数据生成研究线索，不能确认真实主力建仓，也不预测收益。请勿仅凭评分买卖。")
 
@@ -25,7 +26,7 @@ with st.sidebar:
     exclude_st = st.checkbox("排除ST及名称异常股票", value=True)
     run = st.button("开始扫描沪深A股", type="primary", use_container_width=True)
     st.divider()
-    st.caption("数据：AkShare公开行情接口。接口可能限流、变更或暂时不可用。")
+    st.caption("实时行情：新浪财经；历史日K线：腾讯财经。公开接口可能限流、变更或暂时不可用。")
 
 st.info("研究资金参考：5万—10万元。程序不自动下单；仓位、止损和交易决策由使用者独立判断。")
 
@@ -36,43 +37,66 @@ def to_num(series):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def get_spot():
-    df = ak.stock_zh_a_spot_em()
+    """新浪财经批量实时行情；缓存5分钟，避免短时间重复请求。"""
+    df = ak.stock_zh_a_spot()
+    if df is None or df.empty:
+        raise RuntimeError("新浪实时行情返回空数据，请稍后再试。")
+
     required = ["代码", "名称", "最新价", "成交额"]
     missing = [col for col in required if col not in df.columns]
     if missing:
-        raise RuntimeError(f"实时行情缺少必要字段：{', '.join(missing)}")
+        raise RuntimeError(f"新浪实时行情缺少必要字段：{', '.join(missing)}")
+
     df = df.copy()
+    # 新浪代码带 sh/sz 前缀，统一为六位数字代码。
+    df["代码"] = (
+        df["代码"].astype(str).str.strip()
+        .str.replace(r"^(sh|sz|bj)", "", regex=True, case=False)
+        .str.replace(r"\.0$", "", regex=True).str.zfill(6)
+    )
+    df["名称"] = df["名称"].astype(str)
     for col in ["最新价", "涨跌幅", "成交额", "换手率"]:
         if col in df.columns:
             df[col] = to_num(df[col])
-    df["代码"] = df["代码"].astype(str).str.replace(r"\.0$", "", regex=True).str.zfill(6)
-    df["名称"] = df["名称"].astype(str)
-    # 仅保留沪深A股常见代码段：沪市主板/科创板、深市主板/创业板。
+    # 仅保留沪深A股常见代码段，不把北交所混入本工具范围。
     df = df[df["代码"].str.startswith(("600", "601", "603", "605", "688", "000", "001", "002", "003", "300", "301"))]
     return df
 
 
 @st.cache_data(ttl=21600, show_spinner=False)
 def get_history(code, start_date, end_date):
-    h = ak.stock_zh_a_hist(
-        symbol=code,
-        period="daily",
+    """腾讯财经前复权日K线；统一转换为评分模块使用的中文字段。"""
+    if code.startswith(("600", "601", "603", "605", "688")):
+        tx_symbol = "sh" + code
+    elif code.startswith(("000", "001", "002", "003", "300", "301")):
+        tx_symbol = "sz" + code
+    else:
+        raise RuntimeError(f"暂不支持的沪深股票代码：{code}")
+
+    h = ak.stock_zh_a_hist_tx(
+        symbol=tx_symbol,
         start_date=start_date,
         end_date=end_date,
         adjust="qfq",
     )
     if h is None or h.empty:
         return pd.DataFrame()
-    rename = {"成交额": "历史成交额", "涨跌幅": "日涨跌幅", "换手率": "历史换手率"}
+
+    rename = {
+        "date": "日期", "open": "开盘", "close": "收盘",
+        "high": "最高", "low": "最低", "volume": "成交量",
+        "amount": "历史成交额", "turnover": "历史换手率",
+    }
     h = h.rename(columns=rename).copy()
     required = ["日期", "收盘", "最高", "最低", "成交量"]
     missing = [col for col in required if col not in h.columns]
     if missing:
-        raise RuntimeError(f"{code}历史行情缺少字段：{', '.join(missing)}")
-    for col in ["开盘", "收盘", "最高", "最低", "成交量", "历史成交额", "日涨跌幅", "历史换手率"]:
+        raise RuntimeError(f"腾讯历史行情 {code} 缺少必要字段：{', '.join(missing)}")
+    for col in ["开盘", "收盘", "最高", "最低", "成交量", "历史成交额", "历史换手率"]:
         if col in h.columns:
             h[col] = to_num(h[col])
-    h = h.dropna(subset=["收盘", "成交量"]).sort_values("日期").reset_index(drop=True)
+    h["日期"] = pd.to_datetime(h["日期"], errors="coerce")
+    h = h.dropna(subset=["日期", "收盘", "成交量"]).sort_values("日期").reset_index(drop=True)
     return h
 
 
@@ -173,7 +197,7 @@ def score_one(hist):
 
 
 if run:
-    progress = st.progress(0, text="正在获取沪深A股实时行情…")
+    progress = st.progress(0, text="正在通过新浪财经获取沪深A股实时行情…")
     status = st.empty()
     try:
         spot = get_spot()
@@ -194,7 +218,7 @@ if run:
             results, errors, skipped = [], [], 0
             for i, (_, stock) in enumerate(spot.iterrows(), start=1):
                 code, name = stock["代码"], stock["名称"]
-                status.write(f"正在分析：{code} {name}（{i}/{total}）")
+                status.write(f"正在通过腾讯财经获取日K线：{code} {name}（{i}/{total}）")
                 try:
                     hist = get_history(code, start_date, end_date)
                     metrics = score_one(hist)
@@ -223,15 +247,15 @@ if run:
                     )
                     if any(marker in lower_message for marker in stop_markers):
                         raise RuntimeError(
-                            f"历史行情接口疑似限流或连接中断，已停止后续请求，避免加重限流。详情：{message[:220]}"
+                            f"腾讯历史行情接口疑似限流或连接中断，已停止后续请求，避免加重限流。详情：{message[:220]}"
                         ) from exc
                 progress.progress(i / total, text=f"已完成 {i}/{total}")
-                # 请求间隔从0.1秒提高到1.2秒，降低触发数据源频率限制的概率。
+                # 腾讯日K线请求间隔设为1.2秒，尽量降低触发频率限制的概率。
                 if i < total:
                     time.sleep(1.2)
 
             if not results:
-                st.error("没有获得可用分析结果。可能是行情接口限流、网络异常或历史K线不可用。")
+                st.error("没有获得可用分析结果。请检查新浪实时行情和腾讯历史日K线接口是否可访问。")
             else:
                 output = pd.DataFrame(results).sort_values(["评分", "成交额(亿元)"], ascending=[False, False])
                 priority = output[output["评分"] >= min_score]
@@ -255,10 +279,10 @@ if run:
                 st.caption("观察区间是近20个交易日高低点，不是买入价或止损价。请进一步核验公司公告、财务状况、行业景气、停复牌及流动性。")
     except Exception as exc:
         progress.empty()
-        st.error(f"行情获取失败：{exc}")
-        st.info("建议检查网络连接，并稍后重试。若持续失败，需要检查AkShare版本及数据源接口是否变化。")
+        st.error(f"新浪实时行情或腾讯历史日K线获取失败：{exc}")
+        st.info("本版本不再调用东方财富行情接口。请稍后重试；若持续失败，请检查AkShare版本及新浪/腾讯接口状态。")
 else:
-    st.subheader("V2.0筛选逻辑")
+    st.subheader("V2.2筛选逻辑")
     st.markdown(
         """
         - **低位区间（20分）**：观察股价在近60个交易日高低区间的位置。
@@ -273,4 +297,4 @@ else:
         **扫描范围说明：** 先按成交额筛选，再分析成交额靠前的指定数量股票，以减少逐只请求造成的超时；不是一次性对全部沪深A股逐只计算历史指标。
         """
     )
-    st.caption("版本说明：V2.1降低单次扫描数量、延长缓存、增加请求间隔，并在疑似限流或连接中断时停止后续请求。")
+    st.caption("版本说明：V2.2使用新浪批量实时行情和腾讯历史日K线；实时行情缓存5分钟、历史数据缓存6小时、默认分析60只，并在疑似连接中断时停止后续请求。")
