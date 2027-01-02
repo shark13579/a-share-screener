@@ -1,4 +1,4 @@
-"""A股底部蓄势筛选器 V2.0
+"""A股底部蓄势筛选器 V2.1
 仅用于量价研究与候选股初筛，不构成投资建议或主力资金识别结论。
 """
 
@@ -10,16 +10,16 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="A股底部蓄势筛选器 V2.0", page_icon="📈", layout="wide")
+st.set_page_config(page_title="A股底部蓄势筛选器 V2.1", page_icon="📈", layout="wide")
 
-st.title("📈 A股底部蓄势筛选器 · V2.0")
+st.title("📈 A股底部蓄势筛选器 · V2.1")
 st.caption("沪深A股｜底部区间、均线收敛、量能变化与趋势过滤｜适合1—3个月研究周期")
 st.warning("本工具只根据公开行情数据生成研究线索，不能确认真实主力建仓，也不预测收益。请勿仅凭评分买卖。")
 
 with st.sidebar:
     st.header("筛选参数")
     min_amount = st.number_input("最低成交额（亿元）", min_value=0.1, max_value=100.0, value=1.0, step=0.5)
-    max_candidates = st.slider("最多分析股票数", min_value=30, max_value=300, value=120, step=10)
+    max_candidates = st.slider("最多分析股票数", min_value=20, max_value=150, value=60, step=10)
     max_price = st.number_input("最高股价（元，0=不限）", min_value=0.0, value=0.0, step=1.0)
     min_score = st.slider("最低综合评分", min_value=30, max_value=90, value=60, step=5)
     exclude_st = st.checkbox("排除ST及名称异常股票", value=True)
@@ -34,7 +34,7 @@ def to_num(series):
     return pd.to_numeric(series, errors="coerce")
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)
 def get_spot():
     df = ak.stock_zh_a_spot_em()
     required = ["代码", "名称", "最新价", "成交额"]
@@ -52,7 +52,7 @@ def get_spot():
     return df
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=21600, show_spinner=False)
 def get_history(code, start_date, end_date):
     h = ak.stock_zh_a_hist(
         symbol=code,
@@ -213,9 +213,22 @@ if run:
                         item.update(metrics)
                         results.append(item)
                 except Exception as exc:
-                    errors.append(f"{code} {name}: {str(exc)[:180]}")
+                    message = str(exc)
+                    errors.append(f"{code} {name}: {message[:180]}")
+                    # 网络断开、限流或服务端拒绝时立即停止，避免继续请求加重限流。
+                    lower_message = message.lower()
+                    stop_markers = (
+                        "remote end closed", "connection reset", "connection aborted",
+                        "too many requests", "429", "限流", "访问频率", "服务器断开",
+                    )
+                    if any(marker in lower_message for marker in stop_markers):
+                        raise RuntimeError(
+                            f"历史行情接口疑似限流或连接中断，已停止后续请求，避免加重限流。详情：{message[:220]}"
+                        ) from exc
                 progress.progress(i / total, text=f"已完成 {i}/{total}")
-                time.sleep(0.10)
+                # 请求间隔从0.1秒提高到1.2秒，降低触发数据源频率限制的概率。
+                if i < total:
+                    time.sleep(1.2)
 
             if not results:
                 st.error("没有获得可用分析结果。可能是行情接口限流、网络异常或历史K线不可用。")
@@ -260,4 +273,4 @@ else:
         **扫描范围说明：** 先按成交额筛选，再分析成交额靠前的指定数量股票，以减少逐只请求造成的超时；不是一次性对全部沪深A股逐只计算历史指标。
         """
     )
-    st.caption("版本说明：V2.0增加沪深A股代码范围过滤、ST排除、数据长度校验、异常详情、风险提示、缓存及空结果处理。")
+    st.caption("版本说明：V2.1降低单次扫描数量、延长缓存、增加请求间隔，并在疑似限流或连接中断时停止后续请求。")
