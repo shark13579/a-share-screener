@@ -1,4 +1,4 @@
-"""A股底部蓄势筛选器 V2.2
+"""A股底部蓄势筛选器 V2.3
 实时行情：新浪财经；历史日K线：腾讯财经。
 仅用于量价研究与候选股初筛，不构成投资建议或主力资金识别结论。
 """
@@ -11,9 +11,9 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="A股底部蓄势筛选器 V2.2", page_icon="📈", layout="wide")
+st.set_page_config(page_title="A股底部蓄势筛选器 V2.3", page_icon="📈", layout="wide")
 
-st.title("📈 A股底部蓄势筛选器 · V2.2")
+st.title("📈 A股底部蓄势筛选器 · V2.3")
 st.caption("沪深A股｜底部区间、均线收敛、量能变化与趋势过滤｜适合1—3个月研究周期")
 st.warning("本工具只根据公开行情数据生成研究线索，不能确认真实主力建仓，也不预测收益。请勿仅凭评分买卖。")
 
@@ -37,8 +37,8 @@ def to_num(series):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def get_spot():
-    """新浪财经批量实时行情；缓存5分钟，避免短时间重复请求。"""
-    df = ak.stock_zh_a_spot()
+    """新浪财经批量实时行情（stock_zh_a_spot_sina）；缓存5分钟，避免短时间重复请求。"""
+    df = ak.stock_zh_a_spot_sina()
     if df is None or df.empty:
         raise RuntimeError("新浪实时行情返回空数据，请稍后再试。")
 
@@ -282,7 +282,7 @@ if run:
         st.error(f"新浪实时行情或腾讯历史日K线获取失败：{exc}")
         st.info("本版本不再调用东方财富行情接口。请稍后重试；若持续失败，请检查AkShare版本及新浪/腾讯接口状态。")
 else:
-    st.subheader("V2.2筛选逻辑")
+    st.subheader("V2.3筛选逻辑")
     st.markdown(
         """
         - **低位区间（20分）**：观察股价在近60个交易日高低区间的位置。
@@ -297,4 +297,4 @@ else:
         **扫描范围说明：** 先按成交额筛选，再分析成交额靠前的指定数量股票，以减少逐只请求造成的超时；不是一次性对全部沪深A股逐只计算历史指标。
         """
     )
-    st.caption("版本说明：V2.2使用新浪批量实时行情和腾讯历史日K线；实时行情缓存5分钟、历史数据缓存6小时、默认分析60只，并在疑似连接中断时停止后续请求。")
+    st.caption("版本说明：V2.3使用新浪批量实时行情和腾讯历史日K线；实时行情缓存5分钟、历史数据缓存6小时、默认分析60只，并在疑似连接中断时停止后续请求。")
